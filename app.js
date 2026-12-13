@@ -73,8 +73,9 @@ const D = (() => {
     const p = prod(pid); inteiro(q);
     if (tipo === 'entrada') {
       if (!q) erro('Informe a quantidade.');
-      media(p, q, custo); mover(p, tipo, q, {custo});
-      if (pagou) S.caixa.push({id:id(), data:dia(), tipo:'saida', cat:'Compra de mercadorias', valor:q*custo, desc:nome(p)});
+      const cid = id(), antes = p.custo;
+      media(p, q, custo); mover(p, tipo, q, {custo, custoAntes:antes, caixaId: pagou ? cid : undefined});
+      if (pagou) S.caixa.push({id:cid, data:dia(), tipo:'saida', cat:'Compra de mercadorias', valor:q*custo, desc:nome(p)});
     } else if (tipo === 'ajuste') {
       if (!motivo) erro('Informe o motivo.');
       mover(p, tipo, q - p.qtd, {motivo});
@@ -163,12 +164,43 @@ const D = (() => {
     if (!(valor > 0)) erro('Informe o valor.');
     S.caixa.push({id:id(), data:dia(), tipo, cat, valor, desc}); salvar();
   }
+  // DESFAZER: nada some. O item fica marcado como desfeito e continua no histórico.
+  const fechado = data => { if (S.fech.some(f => f.data === data)) erro('Esse dia já foi fechado. Reabra o dia no Financeiro antes de desfazer.'); };
+  function desfazer(tipo, ident, motivo = '') {
+    if (tipo === 'caixa') {
+      const c = S.caixa.find(x => x.id === ident); if (!c || c.cancelado) erro('Lançamento não encontrado ou já desfeito.');
+      if (c.cat === 'Compra de mercadorias') erro('Para desfazer uma compra, desfaça a entrada no estoque.');
+      fechado(c.data); c.cancelado = true; c.motivoDesfeito = motivo; log(`Desfeito: ${c.tipo === 'saida' ? 'despesa' : 'receita'} de ${(c.valor/100).toFixed(2)} (${c.cat}) de ${c.data}${motivo ? ': ' + motivo : ''}`);
+      salvar(); return 'Lançamento desfeito.';
+    }
+    if (tipo === 'pag') {
+      const g = S.pags.find(x => x.id === ident); if (!g || g.cancelado) erro('Pagamento não encontrado ou já desfeito.');
+      fechado(g.data); g.cancelado = true; log(`Desfeito: pagamento de ${(g.valor/100).toFixed(2)} (${g.forma}) de ${g.data}${motivo ? ': ' + motivo : ''}`);
+      salvar(); return 'Pagamento desfeito. O valor voltou a ficar pendente.';
+    }
+    if (tipo === 'mov') {
+      const i = S.movs.findIndex(x => x.id === ident), m = S.movs[i];
+      if (!m || m.desfeito) erro('Movimento não encontrado ou já desfeito.');
+      if (!['entrada','perda','saída','ajuste','correção'].includes(m.tipo)) erro('Para desfazer uma venda, use Estornar na própria venda.');
+      fechado(m.data);
+      const p = prod(m.pid);
+      if (p.qtd - m.q < 0) erro('Não dá para desfazer: parte dessas unidades já foi vendida ou retirada.');
+      if (m.tipo === 'entrada') {
+        if (m.custoAntes != null && !S.movs.slice(i + 1).some(x => x.pid === m.pid && x.tipo === 'entrada' && !x.desfeito)) p.custo = m.custoAntes;
+        const c = m.caixaId && S.caixa.find(x => x.id === m.caixaId); if (c) c.cancelado = true;
+      }
+      m.desfeito = true; mover(p, 'desfazer', -m.q, {ref:m.id, motivo});
+      log(`Desfeito: ${m.tipo} de ${m.q > 0 ? '+' : ''}${m.q} em ${nome(p)} (${m.data})${motivo ? ': ' + motivo : ''}`);
+      salvar(); return `Desfeito. ${nome(p)} agora tem ${p.qtd} un.`;
+    }
+    erro('Não sei desfazer isso.');
+  }
   function resumo(de = '0000', ate = '9999') {
     const no = x => x.data >= de && x.data <= ate;
-    const vs = S.vendas.filter(v => no(v) && !v.cancelada), pg = S.pags.filter(p => no(p) && !p.cancelado), cx = S.caixa.filter(no);
+    const vs = S.vendas.filter(v => no(v) && !v.cancelada), pg = S.pags.filter(p => no(p) && !p.cancelado), cx = S.caixa.filter(c => no(c) && !c.cancelado);
     const fat = soma(vs, total), custo = soma(vs, cmv);
     const despesas = soma(cx.filter(c => c.tipo === 'saida' && c.cat !== 'Compra de mercadorias'), c => c.valor);
-    const perdas = -soma(S.movs.filter(m => no(m) && ['perda','saída','ajuste'].includes(m.tipo)), m => m.q * m.custo);
+    const perdas = -soma(S.movs.filter(m => no(m) && ['perda','saída','ajuste'].includes(m.tipo) && !m.desfeito), m => m.q * m.custo);
     const entradas = soma(pg, p => p.valor) + soma(cx.filter(c => c.tipo === 'receita'), c => c.valor);
     const saidas = soma(cx.filter(c => c.tipo === 'saida'), c => c.valor);
     const formas = {}; pg.forEach(p => formas[p.forma] = (formas[p.forma] || 0) + p.valor);
@@ -200,7 +232,7 @@ const D = (() => {
     });
     return pr;
   }
-  return {auditar, get S(){return S}, get falha(){return falha}, dia, id, prod, total, cmv, pago, soma, aberto, salvar, salvarProduto, salvarGrupo, corrigir, nome, nivel, estoque, vender, receber, consignar, levantamento, estornar, lancar, resumo, fechar, reabrir,
+  return {noDia, desfazer, auditar, get S(){return S}, get falha(){return falha}, dia, id, prod, total, cmv, pago, soma, aberto, salvar, salvarProduto, salvarGrupo, corrigir, nome, nivel, estoque, vender, receber, consignar, levantamento, estornar, lancar, resumo, fechar, reabrir,
     restaurar(t) { const n = JSON.parse(t); if (!Array.isArray(n.produtos) || !Array.isArray(n.vendas)) erro('Backup inválido.'); S = {...vazio(), ...n}; salvar(); },
     apagar() { S = vazio(); salvar(); },
     // nuvem: carregar o que veio do servidor sem avisar o ouvinte (não é uma alteração local)
@@ -251,14 +283,19 @@ const Nuvem = (() => {
     if (!r.ok) throw new Error(r.status === 400 || r.status === 401 ? 'E-mail ou senha incorretos.' : 'Não consegui entrar agora (' + r.status + ').');
     guardarSessao(r.j);
   }
+  // Traduz a resposta de erro do Supabase em algo que dá para entender (e só trata como "sessão vencida" quando é mesmo isso)
+  function falhaRest(r) {
+    const m = r.j && (r.j.message || r.j.error_description || r.j.msg) || '', c = r.j && r.j.code || '';
+    if (r.status === 401 && /jwt|token|expired/i.test(m + c)) { sess = null; ls.por(KS, null); return new Error('sessao'); }
+    if (c === '42501' || r.status === 403 || r.status === 401) return new Error('O banco recusou o acesso à tabela "dados" (' + r.status + (m ? ': ' + m : '') + '). No Supabase, rode: grant select, insert, update on public.dados to authenticated;');
+    if (r.status === 404 || c === 'PGRST205' || c === '42P01') return new Error('A tabela "dados" não existe no Supabase. Rode o SQL do passo a passo.');
+    if (r.status >= 500 || r.status === 429 || r.status === 408) return new Error('rede');
+    return new Error('Erro do Supabase (' + r.status + (m ? ': ' + m : '') + ').');
+  }
   async function baixar() {
     const t = await token();
     const r = await req('/rest/v1/dados?select=conteudo,atualizado&user_id=eq.' + encodeURIComponent(sess.uid), {token: t});
-    if (!r.ok) {
-      if (r.j && /PGRST20[25]|dados/.test(JSON.stringify(r.j)) && r.status === 404) throw new Error('A tabela "dados" não existe no Supabase. Rode o SQL do passo a passo.');
-      if (r.status === 401 || r.status === 403) { sess = null; ls.por(KS, null); throw new Error('sessao'); }
-      throw new Error('rede');
-    }
+    if (!r.ok) throw falhaRest(r);
     return r.j && r.j[0] || null;
   }
   // Envia tudo. Só grava se ninguém alterou no meio (compara a versão). Devolve 'ok' ou 'conflito'.
@@ -268,7 +305,7 @@ const Nuvem = (() => {
     if (versao == null) r = await req('/rest/v1/dados', {metodo: 'POST', token: t, extra: {Prefer: 'return=representation'}, corpo: {user_id: sess.uid, conteudo, atualizado: novo}});
     else r = await req('/rest/v1/dados?user_id=eq.' + encodeURIComponent(sess.uid) + '&atualizado=eq.' + encodeURIComponent(versao), {metodo: 'PATCH', token: t, extra: {Prefer: 'return=representation'}, corpo: {conteudo, atualizado: novo}});
     if (r.status === 409) return 'conflito';
-    if (!r.ok) { if (r.status === 401 || r.status === 403) { sess = null; ls.por(KS, null); throw new Error('sessao'); } throw new Error('rede'); }
+    if (!r.ok) throw falhaRest(r);
     if (!r.j || !r.j.length) return 'conflito';
     versao = r.j[0].atualizado; ls.por(KV, versao); return 'ok';
   }
@@ -505,7 +542,7 @@ const TELAS = {
     chips('forma', FORMAS.map(f=>[f,f])) +
     `<label class="marcar largo"><input type="checkbox" id="fiado" ${V.fiado?'checked':''}> Ficou pendente (fiado)</label>
     <input class="busca largo" id="cliente" data-set="cliente" placeholder="Nome ou observação (opcional)" aria-label="Nome ou observação" value="${esc(V.cliente)}">` +
-    card('Resumo', linhas([['Total',$$(t)],['Lucro estimado',$$(l)]]) + botao('finalizar','Finalizar venda'), 'largo');
+    card('Resumo', linhas([['Total',$$(t)],['Lucro estimado',$$(l)]]) + botao('finalizar',V.tipo==='revenda'?'Finalizar revenda':'Finalizar venda'), 'largo');
   }},
   financeiro:{nome:'Financeiro', html:() => {
     const [ano, mes] = V.mes.split('-').map(Number), n = new Date(ano, mes, 0).getDate(), inicio = new Date(ano, mes-1, 1).getDay();
@@ -513,14 +550,16 @@ const TELAS = {
     const max = Math.max(1, ...dias.map(x => x.r.liquido));
     const titulo = new Date(ano, mes-1, 1).toLocaleDateString('pt-BR', {month:'long', year:'numeric'});
     const m = D.resumo(V.mes+'-01', V.mes+'-31');
-    return `<section class="card largo"><div class="mes">${botao('mesAnt','‹','','passo')}<h2>${titulo}</h2>${botao('mesProx','›','','passo')}</div>
+    const dv = V.dataVenda || D.dia(), hj = D.resumo(dv, dv);
+    const faixa = `<div class="minis largo" aria-label="Resumo do dia"><div><small>${dv === D.dia() ? 'Faturado hoje' : 'Faturado ' + br(dv).slice(0,5)}</small><b class="sigilo">${$$(hj.fat)}</b></div><div><small>Lucro líquido</small><b class="sigilo ${hj.liquido < 0 ? 'ruim' : ''}">${$$(hj.liquido)}</b></div><div><small>Despesas</small><b class="sigilo">${$$(hj.despesas)}</b></div></div>`;
+    return faixa + `<section class="card largo"><div class="mes">${botao('mesAnt','‹','','passo')}<h2>${titulo}</h2>${botao('mesProx','›','','passo')}</div>
     <div class="cal">${['D','S','T','Q','Q','S','S'].map(x=>`<small>${x}</small>`).join('')}${'<span></span>'.repeat(inicio)}${dias.map(({d,r},i) => {
       const v = r.liquido, forca = v > 0 ? Math.round(18 + 82 * v / max) : 0;
       return `<button data-a="dia" data-id="${d}" class="${v<0?'negativo':''}${forca>55?' forte':''}${d===D.dia()?' hoje':''}" style="${forca?`background:color-mix(in srgb,var(--rose-forte) ${forca}%,transparent)`:''}" aria-label="${br(d)}: resultado ${$$(v)}">${i+1}${D.S.fech.some(f=>f.data===d)?'<i>✓</i>':''}</button>`;
     }).join('')}</div>
     <p class="rotulo">Cor mais forte = melhor resultado. Borda vermelha = prejuízo. ✓ = dia fechado.</p>
     ${linhas([['Resultado do mês',$$(m.liquido)],['Saldo de caixa',$$(D.resumo().caixa)]])}</section>
-    <div class="largo grade">${botao('despesa','Lançar despesa')}${botao('receita','Outra receita')}</div>
+    <div class="acoes3 largo"><button data-a="despesa"><i>−</i>Despesa</button><button data-a="receita"><i>+</i>Receita</button><button data-a="atividade"><i>↶</i>Desfazer</button></div>
     <div class="largo">${'<button class="primario" data-ir="relatorio">Ver relatório do mês</button>'}<button class="link retro" data-a="stories">▶ Retrospectiva de ${new Date(ano, mes-1, 1).toLocaleDateString('pt-BR', {month:'long'})}</button></div>`;
   }},
   ajustes:{nome:'Ajustes', html:() =>
@@ -538,7 +577,7 @@ TELAS.relatorio = {nome:'Relatório', oculto:true, html:() => {
   const data = (m, i) => `${m}-${String(i).padStart(2,'0')}`;
   const r = D.resumo(data(V.mes,1), data(V.mes,31));
   const dias = Array.from({length:n}, (_, i) => ({d:data(V.mes,i+1), r:D.resumo(data(V.mes,i+1), data(V.mes,i+1))}));
-  const comVenda = dias.filter(x => x.r.fat > 0), compras = D.soma(D.S.caixa.filter(c => c.cat === 'Compra de mercadorias' && c.data.startsWith(V.mes)), c => c.valor);
+  const comVenda = dias.filter(x => x.r.fat > 0), compras = D.soma(D.S.caixa.filter(c => c.cat === 'Compra de mercadorias' && !c.cancelado && c.data.startsWith(V.mes)), c => c.valor);
   const titulo = new Date(ano, mes-1, 1).toLocaleDateString('pt-BR', {month:'long', year:'numeric'});
   const ant = D.dia(new Date(ano, mes-2, 1)).slice(0,7), a = D.resumo(data(ant,1), data(ant, atual ? n : 31));
   const dm = d => br(d).slice(0,5), pct = (v, t) => t ? Math.round(v / t * 100) : 0;
@@ -649,7 +688,7 @@ const Stories = (() => {
     const wd = Array.from({length:7}, (_, w) => { const l = dias.filter(x => x.wd === w); return {w, med:l.length ? D.soma(l, x => x.r.fat)/l.length : 0, tem:l.length}; });
     let seq = 0, melhorSeq = 0, fimSeq = 0;
     dias.forEach((x, k) => { seq = x.r.fat > 0 ? seq + 1 : 0; if (seq > melhorSeq) { melhorSeq = seq; fimSeq = k; } });
-    const desp = {}; D.S.caixa.filter(c => c.tipo === 'saida' && c.cat !== 'Compra de mercadorias' && c.data.startsWith(V.mes)).forEach(c => desp[c.cat] = (desp[c.cat] || 0) + c.valor);
+    const desp = {}; D.S.caixa.filter(c => c.tipo === 'saida' && !c.cancelado && c.cat !== 'Compra de mercadorias' && c.data.startsWith(V.mes)).forEach(c => desp[c.cat] = (desp[c.cat] || 0) + c.valor);
     const semanas = []; for (let k = 0; k < n; k += 7) semanas.push({t:`${k+1}–${Math.min(k+7, n)}`, v:D.soma(dias.slice(k, k+7), x => x.r.fat)});
     return {ano, mes, n, atual, r, dias, a, cv:canal('direta'), cr:canal('revenda'), sab:Object.entries(sab), base:Object.entries(base), un, wd, seq:melhorSeq, fimSeq,
       desp:Object.entries(desp).sort((x,y) => y[1]-x[1]), semanas, L:r.liquido, mao:r.liquido - r.pendente};
@@ -808,8 +847,9 @@ function desenhar(topo) {
   const sf = document.getElementById('selo-falha'), av = Nuvem.aviso();
   sf.hidden = !D.falha && !av; if (av) sf.textContent = av; else sf.textContent = 'Não estou conseguindo salvar neste navegador. Copie o backup em Ajustes.';
   if (V.dataVenda && V.dataVenda >= D.dia()) V.dataVenda = '';
+  document.documentElement.classList.toggle('revenda', r === 'vender' && V.tipo === 'revenda');
   const sd = document.getElementById('selo-dia'); sd.hidden = !V.dataVenda;
-  if (V.dataVenda) sd.innerHTML = `<span>Lançando no dia <b>${br(V.dataVenda).slice(0,5)}</b></span><button type="button" data-a="hoje">Voltar para hoje</button>`;
+  if (V.dataVenda) sd.innerHTML = `<span>Você está no dia <b>${br(V.dataVenda).slice(0,5)}</b></span><button type="button" data-a="hoje">Voltar para hoje</button>`;
   document.getElementById('titulo').textContent = TELAS[r].titulo || TELAS[r].nome;
   tela.innerHTML = TELAS[r].html();
   if (topo === true) { tela.classList.remove('entrando'); void tela.offsetWidth; tela.classList.add('entrando'); V.ponto = V.barraDia = -1; }
@@ -857,16 +897,34 @@ function formGrupo(k) {
       D.salvarGrupo(k, base, f.sabores.split(',').map(s => s.trim()).filter(Boolean));
     });
 }
+const pagsDaVenda = v => { const l = D.S.pags.filter(g => g.vendaId === v.id && !g.cancelado); return l.length ? `<p class="rotulo">Pagamentos recebidos</p>` + l.map(g => `<div class="linha"><span>${br(g.data)} · ${esc(g.forma)}</span><span>${$$(g.valor)} <button type="button" class="desfaz" data-a="desfazerPag" data-id="${g.id}">Desfazer</button></span></div>`).join('') : ''; };
 const MOV = {'Entrada (compra)':'entrada','Saída manual':'saída','Perda':'perda'};
 const ACOES = {
   novoProduto: () => formGrupo(),
+  aTodos: () => { V.aTodos = !V.aTodos; ACOES.atividade(); },
+  aba: k => { V.aba = k; ACOES.atividade(); },
+  atividade: () => {
+    const L = [];
+    D.S.caixa.filter(c => !c.cancelado && c.cat !== 'Compra de mercadorias').forEach(c => L.push({id:c.id, data:c.data, tipo:c.tipo === 'saida' ? 'despesa' : 'receita', nome:(c.tipo === 'saida' ? 'Despesa' : 'Receita') + ' · ' + esc(c.cat) + (c.desc ? ' · ' + esc(c.desc) : ''), valor:(c.tipo === 'saida' ? '− ' : '+ ') + $$(c.valor), a:'desfazer', k:'caixa:' + c.id}));
+    D.S.movs.filter(m => !m.desfeito && ['entrada','perda','saída','ajuste','correção'].includes(m.tipo)).forEach(m => L.push({id:m.id, data:m.data, tipo:'estoque', nome:({entrada:'Entrada no estoque','correção':'Contagem corrigida',perda:'Perda','saída':'Saída manual',ajuste:'Ajuste'})[m.tipo] + ' · ' + esc(m.nome), valor:(m.q > 0 ? '+' : '') + m.q + ' un.', a:'desfazer', k:'mov:' + m.id}));
+    D.S.vendas.filter(v => !v.cancelada && !v.acerto).forEach(v => L.push({id:v.id, data:v.data, tipo:v.tipo === 'revenda' ? 'revenda' : 'venda', nome:(v.tipo === 'revenda' ? 'Revenda' : 'Venda') + ' · ' + esc(v.itens.map(x => x.q + '× ' + x.nome).join(', ')) + (v.cliente ? ' · ' + esc(v.cliente) : ''), valor:$$(D.total(v)), a:'estornar', k:v.id}));
+    const dia_ = V.dataVenda && !V.aTodos ? V.dataVenda : '';
+    if (dia_) for (let i = L.length - 1; i >= 0; i--) if (L[i].data !== dia_) L.splice(i, 1);
+    L.sort((x, y) => x.id < y.id ? 1 : x.id > y.id ? -1 : 0);
+    const ABAS = [['todas','Todas'],['venda','Vendas'],['revenda','Revendas'],['despesa','Despesas'],['receita','Receitas'],['estoque','Estoque']];
+    const aba = ABAS.some(x => x[0] === V.aba) ? V.aba : 'todas', lista = aba === 'todas' ? L : L.filter(x => x.tipo === aba);
+    const abas = `<div class="chips mini">${ABAS.map(([k, n]) => `<button type="button" data-a="aba" data-id="${k}" aria-pressed="${k === aba}">${n}${k === 'todas' ? '' : ' ' + L.filter(x => x.tipo === k).length}</button>`).join('')}</div>`;
+    abrir(dia_ ? 'Lançamentos de ' + br(dia_).slice(0, 5) : 'Últimos lançamentos', [], '', null, (V.dataVenda ? `<p class="rotulo">${dia_ ? 'Mostrando só este dia.' : 'Mostrando todos os dias.'} <button type="button" class="desfaz" data-a="aTodos">${dia_ ? 'Ver todos os dias' : 'Ver só ' + br(V.dataVenda).slice(0, 5)}</button></p>` : '') + abas + '<p class="rotulo">O mais recente fica em cima. Desfazer tira do cálculo, mas continua no histórico.</p>' + (lista.slice(0, 40).map(x => `<div class="linha"><span>${x.nome}<br><small class="rotulo">${br(x.data)}</small></span><span>${x.valor}<br><button type="button" class="desfaz" data-a="${x.a}" data-id="${x.k}">${x.a === 'estornar' ? 'Estornar' : 'Desfazer'}</button></span></div>`).join('') || '<p class="rotulo">Nada nesta aba.</p>') + (lista.length > 40 ? `<p class="rotulo">Mostrando os 40 mais recentes de ${lista.length}.</p>` : ''));
+  },
+  desfazer: k => { const [t, i] = k.split(':'); abrir('Desfazer lançamento', [['motivo','Motivo (opcional)']], 'Desfazer', f => D.desfazer(t, i, f.motivo.trim()), '<p class="rotulo">Sai das contas e dos relatórios, mas fica registrado no histórico.</p>'); },
+  desfazerPag: i => abrir('Desfazer pagamento', [['motivo','Motivo (opcional)']], 'Desfazer', f => D.desfazer('pag', i, f.motivo.trim()), '<p class="rotulo">A venda volta a ficar com esse valor pendente.</p>'),
   sincronizar: () => { avisar('Sincronizando…'); Nuvem.sincronizar().then(() => desenhar()); },
   sair: () => { let forca = false; abrir('Sair da conta', [], 'Sair', async () => { try { await Nuvem.sair(forca); } catch (e) { forca = true; throw e; } }, '<p>Os dados continuam salvos na nuvem. Ao entrar de novo eles voltam.</p>'); },
   copiaLocal: () => { const c = Nuvem.copia(); c ? copiar('Dados antigos deste aparelho', JSON.stringify(JSON.parse(c).dados)) : avisar('Nada guardado.'); },
   instalar: () => { if (window.pwaPrompt) { const p = window.pwaPrompt; window.pwaPrompt = null; p.prompt(); } else abrir('Instalar no celular', [], '', null, '<p>No Chrome do Android, toque nos <b>três pontinhos ⋮</b> no canto de cima e escolha <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p><p class="rotulo">Se não aparecer, abra o endereço do app no Chrome (não dentro de outro aplicativo).</p>'); },
   conferir: () => { const pr = D.auditar(); abrir('Conferir estoque', [], '', null, pr.length ? `<p class="ruim">Encontrei ${pr.length} diferença(s):</p>` + pr.map(x => `<p class="frase">${esc(x)}</p>`).join('') : `<p class="bom">Tudo certo. ${D.S.produtos.length} sabores conferidos: estoque, histórico e vendas batem.</p>`); },
   historico: i => {
-    const p = D.prod(i), T = {entrada:'Entrada de compra', venda:'Venda', estorno:'Estorno de venda', 'correção':'Contagem corrigida', perda:'Perda', 'saída':'Saída manual', ajuste:'Ajuste', 'consignação':'Consignação', 'devolução':'Devolução'};
+    const p = D.prod(i), T = {desfazer:'Desfeito', entrada:'Entrada de compra', venda:'Venda', estorno:'Estorno de venda', 'correção':'Contagem corrigida', perda:'Perda', 'saída':'Saída manual', ajuste:'Ajuste', 'consignação':'Consignação', 'devolução':'Devolução'};
     let saldo = 0; const l = D.S.movs.filter(m => m.pid === i).map(m => ({...m, saldo: saldo += m.q}));
     abrir(esc(D.nome(p)) + ' · histórico', [], '', null, `<p class="rotulo">Hoje: ${p.qtd} un.${l.length > 40 ? ' · mostrando os 40 últimos' : ''}</p>` + (linhas(l.slice(-40).reverse().map(m => [`${T[m.tipo] || m.tipo}<br><small class="rotulo">${br(m.data)}${m.motivo ? ' · ' + esc(m.motivo) : ''}</small>`, `${m.q > 0 ? '+' : ''}${m.q} → <b>${m.saldo}</b>`])) || '<p class="rotulo">Sem movimentos.</p>'));
   },
@@ -888,7 +946,7 @@ const ACOES = {
   tirar: i => { const p = D.prod(i); if (p.qtd) { D.corrigir(i, p.qtd - 1); desenhar(); } },
   digitar: i => abrir(esc(D.nome(D.prod(i))), [['q','Quantidade em estoque','number',D.prod(i).qtd]], 'Salvar', f => { if (f.q === '') throw new Error('Informe a quantidade.'); D.corrigir(i, Number(f.q)); }),
   produto: i => { const p = D.prod(i); abrir(esc(D.nome(p)), [['tipo','Movimentar','select','Entrada (compra)',Object.keys(MOV)],['q','Quantidade','number'],['custo','Custo unitário da entrada (R$)','money',reais(p.custo)],['pagou','Compra paga agora?','select','Sim',['Sim','Não']],['motivo','Motivo (saída ou perda)']], 'Registrar',
-    f => D.estoque(i, MOV[f.tipo], Number(f.q), cent(f.custo), f.pagou === 'Sim', f.motivo.trim()),
+    f => D.noDia(V.dataVenda, () => D.estoque(i, MOV[f.tipo], Number(f.q), cent(f.custo), f.pagou === 'Sim', f.motivo.trim())),
     `<p class="rotulo">Estoque atual: ${p.qtd}</p><button type="button" class="secundario" data-a="sabor" data-id="${i}">Renomear ou desativar sabor</button><button type="button" class="secundario" data-a="historico" data-id="${i}">Ver histórico deste sabor</button>`); },
   sabor: i => { const p = D.prod(i); abrir('Sabor', [['sabor','Nome do sabor','text',p.sabor||''],['status','Status','select',p.ativo?'Ativo':'Inativo',['Ativo','Inativo']]], 'Salvar', f => { p.sabor = f.sabor.trim(); p.ativo = f.status === 'Ativo'; D.salvar(); }); },
   niveis: () => abrir('Limites de estoque', [['baixo','Baixo: até','number',D.S.niveis.baixo],['critico','Quase zerando: até','number',D.S.niveis.critico]], 'Salvar', f => {
@@ -908,8 +966,8 @@ const ACOES = {
   },
   venda: i => {
     const v = D.S.vendas.find(x => x.id === i), falta = D.total(v) - D.pago(v);
-    const info = linhas([...v.itens.map(x=>[`${x.q} × ${esc(x.nome)}`,$$(x.q*x.preco)]),['Total',$$(D.total(v))],['Pago',$$(D.pago(v))]]) + (v.obs?`<p class="rotulo">${esc(v.obs)}</p>`:'') + `<button type="button" class="secundario" data-a="estornar" data-id="${i}">Estornar / corrigir</button>`;
-    abrir('Venda de ' + br(v.data), falta ? [['valor','Receber (R$)','money',reais(falta)],['forma','Forma','select','PIX',FORMAS]] : [], falta ? 'Registrar pagamento' : '', f => D.receber(i, cent(f.valor), f.forma), info);
+    const info = linhas([...v.itens.map(x=>[`${x.q} × ${esc(x.nome)}`,$$(x.q*x.preco)]),['Total',$$(D.total(v))],['Pago',$$(D.pago(v))]]) + pagsDaVenda(v) + (v.obs?`<p class="rotulo">${esc(v.obs)}</p>`:'') + `<button type="button" class="secundario" data-a="estornar" data-id="${i}">Estornar / corrigir</button>`;
+    abrir('Venda de ' + br(v.data), falta ? [['valor','Receber (R$)','money',reais(falta)],['forma','Forma','select','PIX',FORMAS]] : [], falta ? 'Registrar pagamento' : '', f => D.noDia(V.dataVenda, () => D.receber(i, cent(f.valor), f.forma)), info);
   },
   estornar: i => abrir('Estornar venda', [['motivo','Motivo']], 'Estornar', f => D.estornar(i, f.motivo.trim()), '<p class="rotulo">Os produtos desta venda voltam para o estoque.</p>'),
   despesa: () => abrir('Lançar despesa', [['cat','Categoria','select','Embalagens',['Embalagens','Transporte','Entregas','Despesas operacionais','Outras despesas']],['valor','Valor (R$)','money'],['desc','Descrição'],['data','Data','date',V.dataVenda || D.dia()]], 'Lançar', f => D.lancar('saida', f.cat, cent(f.valor), f.desc, f.data)),
@@ -919,7 +977,7 @@ const ACOES = {
   dia: d => {
     const r = D.resumo(d,d), f = D.S.fech.find(x => x.data === d);
     const mudou = f && ['fat','entradas','saidas','liquido'].some(k => f.r[k] !== r[k]);
-    const cx = D.S.caixa.filter(c => c.data === d), vs = r.vendas;
+    const cx = D.S.caixa.filter(c => c.data === d && !c.cancelado), vs = r.vendas;
     const itens = vs.slice().reverse().map(v => {
       const formas = [...new Set(D.S.pags.filter(p => p.vendaId === v.id && !p.cancelado).map(p => p.forma))];
       const falta = D.total(v) - D.pago(v);
@@ -932,11 +990,11 @@ const ACOES = {
       `<div class="resumodia"><div><small>Vendido</small><b>${$$(r.fat)}</b></div><div><small>Resultado</small><b class="${r.liquido < 0 ? 'ruim' : 'bom'}">${$$(r.liquido)}</b></div></div>` +
       (itens || '<p class="rotulo">Sem vendas neste dia.</p>') +
       `<details><summary>Ver contas do dia</summary>${linhas([...Object.entries(r.formas).map(([k,v])=>['Recebido em '+k,$$(v)]),['Fiado',$$(r.pendente)],['Custo dos produtos',$$(r.cmv)],['Lucro bruto',$$(r.bruto)],['Despesas',$$(r.despesas)],['Perdas',$$(r.perdas)],...cx.map(c=>[`${esc(c.cat)} <small class="rotulo">${esc(c.desc)}</small>`,(c.tipo==='saida'?'− ':'+ ')+$$(c.valor)])])}</details>` +
-      (d < D.dia() && !f ? `<button type="button" class="primario" data-a="irDia" data-id="${d}">Lançar vendas neste dia</button>` : '') +
+      (d < D.dia() && !f ? `<button type="button" class="primario" data-a="irDia" data-id="${d}">${V.dataVenda === d ? 'Você já está neste dia' : 'Trabalhar neste dia'}</button><p class="rotulo">Vender, lançar despesa ou receita, dar entrada no estoque e desfazer passam a valer para ${br(d)}.</p>` : '') +
       (f ? `<p class="${mudou?'ruim':'bom'}">${mudou?'Houve alterações depois do fechamento. Reabra e confirme de novo.':'✓ Dia conferido e fechado.'}</p><button type="button" class="secundario" data-a="reabrir" data-id="${d}">Reabrir</button>`
          : d <= D.dia() ? `<button type="button" class="primario" data-a="fecharDia" data-id="${d}">Confirmar fechamento</button>` : ''));
   },
-  irDia: d => { V.dataVenda = d >= D.dia() ? '' : d; dlg.close(); location.hash === '#vender' ? desenhar(true) : location.hash = '#vender'; avisar(V.dataVenda ? `Agora tudo que você lançar vai para o dia ${br(d)}.` : 'Voltou para hoje.'); },
+  irDia: d => { V.dataVenda = d >= D.dia() ? '' : d; dlg.close(); desenhar(); avisar(V.dataVenda ? `Pronto: agora você está no dia ${br(d)}. Tudo que lançar ou desfazer vale para ele.` : 'Voltou para hoje.'); },
   hoje: () => { V.dataVenda = ''; desenhar(); avisar('Voltou para hoje.'); },
   fecharDia: d => abrir('Fechar ' + br(d), [], 'Confirmar', () => D.fechar(d), '<p>Você conferiu os valores deste dia?</p>'),
   reabrir: d => abrir('Reabrir fechamento', [['motivo','Motivo']], 'Reabrir', f => D.reabrir(f.motivo.trim(), d)),

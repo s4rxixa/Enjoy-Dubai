@@ -330,3 +330,21 @@ html.deslogado .topo,html.deslogado #tela,html.deslogado #barra{display:none}
 #login form{width:min(420px,100%);display:grid;gap:14px;padding:26px 22px}
 #login .marca{font-family:var(--titulo);font-size:26px;text-align:center;color:var(--tinta)}
 #login h2{margin:0;text-align:center}#login label{display:grid;gap:6px;font-size:13px;font-weight:600}
+.desfaz{border:0;background:none;color:var(--destaque);font-weight:700;font-size:13px;padding:6px 0 6px 10px;text-decoration:underline;text-underline-offset:3px}
+dialog .linha>span:last-child{white-space:nowrap;text-align:right;flex:none}dialog .linha>span:first-child{min-width:0;overflow-wrap:anywhere}.desfaz{white-space:nowrap}
+
+.minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.minis>div{padding:7px 10px;border-radius:14px;background:var(--vidro);border:1px solid var(--brilho);min-width:0}
+.minis small{display:block;font-size:10.5px;letter-spacing:.02em;color:var(--suave,inherit);opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.minis b{display:block;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acoes3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.acoes3 button{display:grid;justify-items:center;gap:2px;min-height:58px;padding:8px 4px;border-radius:18px;border:1px solid var(--brilho);background:var(--vidro);color:var(--tinta);font-size:13px;font-weight:600}
+.acoes3 button i{font-style:normal;font-size:20px;line-height:1;color:var(--rose-forte)}
+.chips.mini{margin:0 0 8px}.chips.mini button{min-height:36px;font-size:13px}
+.chips.mini{flex-wrap:wrap;overflow:visible}.chips.mini button{flex:1 0 auto;min-height:34px;padding:0 10px}
+
+/* modo revenda: a tela toda muda de tom (azul-petróleo) para não confundir com venda normal */
+:root.revenda{--rose-forte:#4F7C86;--rose:#86AEB5;--destaque:#2F6470;--cafe:#243F46;--cafe-fundo:#16292E;--b1:#9CC4CC;--b2:#BFD6CF;--b3:#6F9DA6;--borda:#CFE0E0;--chip:#D4E6E6}
+@media (prefers-color-scheme:dark){:root.revenda:not([data-theme="light"]){--rose-forte:#4A7F8A;--rose:#6FA3AB;--destaque:#9AD0D8;--cafe:#1B3338;--cafe-fundo:#101F22;--b1:#2E6A75;--b2:#2A5A55;--b3:#1F4A52;--borda:#2F4A4E;--chip:#243C40}}
+:root[data-theme="dark"].revenda{--rose-forte:#4A7F8A;--rose:#6FA3AB;--destaque:#9AD0D8;--cafe:#1B3338;--cafe-fundo:#101F22;--b1:#2E6A75;--b2:#2A5A55;--b3:#1F4A52;--borda:#2F4A4E;--chip:#243C40}
+:root.revenda .fundo i{transition:none}
